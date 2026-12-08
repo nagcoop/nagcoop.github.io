@@ -169,9 +169,23 @@ footer{border-top:1px solid #1b222c;color:#9aa4af;padding:24px 0;margin-top:24px
           <li>Click <strong>🔗 Copy invite link</strong> and send it to your group (WhatsApp, Discord…).</li>
           <li><strong>Friends:</strong> open the link, click <strong>🌐 Netplay</strong> → pick the room → <strong>Join</strong>. The host's screen is streamed to everyone; each player controls their own player slot.</li>
         </ol>
+        Rooms hold up to <strong>8 people</strong>: who's not playing watches. Use the <strong>🏆 Winner stays</strong> bar below to rotate players.<br>
         <span id="onlineCustomNote" class="hidden">⚠️ Custom ROM: every friend must load the <strong>same file with the same file name</strong> and the same system, then turn on online mode.</span>
         Online mode uses the newest (beta) emulator build — if something breaks, just turn it off.
       </div>
+    </div>
+
+    <!-- Winner stays: queue of players inside an online room -->
+    <div class="online hidden" id="queueBox">
+      <div class="controls">
+        <strong>🏆 Winner stays</strong>
+        <span id="queueSlots"></span>
+        <button class="btn primary hidden" id="btn-lost">🏳️ I lost — next!</button>
+        <label class="muted hidden" id="slotsWrap">Players per match
+          <select id="slotsSel"><option>1</option><option selected>2</option><option>3</option><option>4</option></select>
+        </label>
+      </div>
+      <div class="muted" id="queueLine"></div>
     </div>
 
     <div class="warn hidden" id="biosNeededWarn"></div>
@@ -798,7 +812,7 @@ async function startEmu(romSrc, uiCore, opts = {}){
   Object.defineProperty(w, 'EJS_emulator', {
     configurable: true,
     get(){ return emuRef; },
-    set(v){ emuRef = v; patchEmu(v, extras); }
+    set(v){ emuRef = v; patchEmu(v, extras); hookNetplay(v); }
   });
 
   const s = w.document.createElement("script");
@@ -982,6 +996,182 @@ btnInvite.addEventListener('click', async () => {
     prompt('Copy this link and send it to your friends:', link);
   }
 });
+
+/* =====================================================================
+              WINNER STAYS — player queue inside an online room
+   EmulatorJS gives player slots by join order (max 4 people, host is
+   always P1). Here the host keeps a shared queue instead:
+   - rooms hold up to ROOM_MAX people; everyone watches the host's stream
+   - the first N in the queue play (N = "players per match")
+   - "I lost" swaps the loser with the first one waiting; the winner keeps
+     their slot; the loser goes to the end of the line (host included)
+   - inputs from people who are only watching are ignored
+   ===================================================================== */
+const ROOM_MAX  = 8;
+const SPECTATOR = 99;
+const Q = { emu: null, np: null, order: [], slots: 2, coreRaw: null };
+
+const queueBox   = document.getElementById('queueBox');
+const queueSlots = document.getElementById('queueSlots');
+const queueLine  = document.getElementById('queueLine');
+const btnLost    = document.getElementById('btn-lost');
+const slotsWrap  = document.getElementById('slotsWrap');
+const slotsSel   = document.getElementById('slotsSel');
+
+function hookNetplay(emu){
+  const np = emu && emu.netplay;
+  Q.emu = emu; Q.np = null; Q.order = []; Q.coreRaw = null;
+  if (!np || np.__nagcoop) return;
+  const needed = ['openRoom', 'getUserIndex', 'roomJoined', 'leaveRoom', 'sendMessage'];
+  if (needed.some(k => typeof np[k] !== 'function')) {
+    console.warn('[nagcoop] netplay API changed — winner-stays queue disabled');
+    return;
+  }
+  np.__nagcoop = true;
+  Q.np = np;
+
+  // 1) bigger rooms
+  const origOpen = np.openRoom.bind(np);
+  np.openRoom = (rn, mp, pw) => origOpen(rn, ROOM_MAX, pw);
+
+  // 2) player slot comes from the shared queue
+  const origIdx = np.getUserIndex.bind(np);
+  np.getUserIndex = () => {
+    if (!emu.isNetplay || !Q.order.length) return origIdx();
+    const i = Q.order.indexOf(np.playerID);
+    return (i >= 0 && i < Q.slots) ? i : SPECTATOR;
+  };
+
+  // 3) queue sync when entering / leaving a room
+  const origJoined = np.roomJoined.bind(np);
+  np.roomJoined = (...a) => { wrapCore(); const r = origJoined(...a); attachQueue(); return r; };
+  const origLeave = np.leaveRoom.bind(np);
+  np.leaveRoom = (...a) => { const r = origLeave(...a); Q.order = []; renderQueue(); return r; };
+
+  // 4) the emulator core ignores inputs from people who are watching
+  const t = setInterval(() => {
+    if (Q.emu !== emu) return clearInterval(t);
+    if (emu.gameManager && emu.gameManager.functions && emu.gameManager.functions.simulateInput) { wrapCore(); clearInterval(t); }
+  }, 500);
+}
+
+function wrapCore(){
+  const emu = Q.emu, gm = emu && emu.gameManager;
+  if (Q.coreRaw || !gm || !gm.functions || typeof gm.functions.simulateInput !== 'function') return;
+  if (emu.isNetplay && Q.np && !Q.np.owner) return; // guest already redirected its inputs to the network
+  const raw = gm.functions.simulateInput;
+  Q.coreRaw = raw;
+  gm.functions.simulateInput = (p, i, v) => {
+    if (emu.isNetplay && (p < 0 || p >= Q.slots)) return;
+    return raw(p, i, v);
+  };
+}
+
+function qSend(msg){ try { Q.np.sendMessage({ nagcoop: msg }); } catch (e) {} }
+function qBroadcast(){ qSend({ state: { order: Q.order, slots: Q.slots } }); }
+
+function attachQueue(){
+  const np = Q.np, s = np && np.socket;
+  if (!s) return;
+  if (!s.__nagcoop) {
+    s.__nagcoop = true;
+    s.on('users-updated', () => setTimeout(() => {
+      if (Q.np && Q.np.owner) hostSync(); else renderQueue();
+    }, 0));
+    s.on('data-message', (d) => {
+      const m = d && d.nagcoop;
+      if (!m || !Q.np) return;
+      if (m.state && !Q.np.owner) {
+        Q.order = Array.isArray(m.state.order) ? m.state.order : [];
+        Q.slots = Math.min(4, Math.max(1, parseInt(m.state.slots, 10) || 2));
+        renderQueue();
+      }
+      if (Q.np.owner && m.hello) qBroadcast();
+      if (Q.np.owner && m.lost) rotate(m.lost);
+    });
+  }
+  if (np.owner) { Q.order = []; Q.slots = parseInt(slotsSel.value, 10) || 2; hostSync(); }
+  else qSend({ hello: true });
+  renderQueue();
+}
+
+/* ---- host only: the host is the referee of the queue ---- */
+function hostSetOrder(newOrder){
+  // release every button of a slot that changes hands, so nothing stays pressed
+  if (Q.coreRaw) {
+    for (let i = 0; i < 4; i++) {
+      if (Q.order[i] !== newOrder[i]) for (let j = 0; j < 30; j++) { try { Q.coreRaw(i, j, 0); } catch (e) {} }
+    }
+  }
+  Q.order = newOrder;
+  qBroadcast();
+  renderQueue();
+}
+
+function hostSync(){
+  const ids = Object.keys(Q.np.players || {});
+  const alive = id => id && ids.includes(id);
+  const slots = [];
+  for (let i = 0; i < Q.slots; i++) slots[i] = alive(Q.order[i]) ? Q.order[i] : null;
+  const waiting = Q.order.slice(Q.slots).filter(alive);
+  ids.forEach(id => { if (!Q.order.includes(id)) waiting.push(id); }); // newcomers go to the end
+  for (let i = 0; i < Q.slots; i++) if (!slots[i] && waiting.length) slots[i] = waiting.shift();
+  hostSetOrder(slots.concat(waiting));
+}
+
+function rotate(loser){
+  const i = Q.order.indexOf(loser);
+  if (i < 0 || i >= Q.slots) return;
+  const slots = Q.order.slice(0, Q.slots);
+  const waiting = Q.order.slice(Q.slots).filter(Boolean);
+  if (!waiting.length) return;
+  slots[i] = waiting.shift();      // first in line takes the loser's place; the winner keeps theirs
+  hostSetOrder(slots.concat(waiting, [loser]));
+}
+
+slotsSel.addEventListener('change', () => {
+  if (!Q.np || !Q.np.owner) return;
+  const n = parseInt(slotsSel.value, 10) || 2;
+  const ids = Q.order.filter(Boolean);
+  const playing = Q.order.slice(0, Q.slots).filter(Boolean);
+  const waiting = Q.order.slice(Q.slots).filter(Boolean);
+  Q.slots = n;
+  // keep who was playing first, then the line; anyone pushed out goes to the end
+  let seq = playing.concat(waiting);
+  if (playing.length > n) seq = playing.slice(0, n).concat(waiting, playing.slice(n));
+  const slots = seq.slice(0, n);
+  while (slots.length < n) slots.push(null);
+  hostSetOrder(slots.concat(seq.slice(n).filter(id => ids.includes(id))));
+});
+
+btnLost.addEventListener('click', () => {
+  if (!Q.np) return;
+  if (Q.np.owner) rotate(Q.np.playerID); else qSend({ lost: Q.np.playerID });
+});
+
+function qName(id){
+  const p = Q.np && Q.np.players && Q.np.players[id];
+  const n = (p && p.player_name) || 'Player';
+  return id === (Q.np && Q.np.playerID) ? n + ' (you)' : n;
+}
+
+function renderQueue(){
+  const inRoom = !!(Q.np && Q.emu && Q.emu.isNetplay && Q.order.length);
+  queueBox.classList.toggle('hidden', !inRoom);
+  if (!inRoom) return;
+  const me = Q.np.playerID;
+  const slots = Q.order.slice(0, Q.slots);
+  const waiting = Q.order.slice(Q.slots).filter(Boolean);
+  queueSlots.textContent = slots.map((id, i) => '🎮 P' + (i + 1) + ': ' + (id ? qName(id) : '—')).join('   ');
+  queueLine.textContent = waiting.length
+    ? '⏳ Next: ' + waiting.map(qName).join(' → ')
+    : 'Nobody waiting — invite more friends!';
+  const myIdx = Q.order.indexOf(me);
+  btnLost.classList.toggle('hidden', !(myIdx >= 0 && myIdx < Q.slots && waiting.length));
+  slotsWrap.classList.toggle('hidden', !Q.np.owner);
+  if (Q.np.owner) slotsSel.value = String(Q.slots);
+}
+setInterval(renderQueue, 1500); // catches room closed / host left
 
 /* =====================================================================
                           MANUAL UPLOADER
