@@ -67,6 +67,11 @@ input[type="range"]{accent-color:#ffd166}
 .warn{color:#fbbf24;background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.3);padding:8px 12px;border-radius:8px;margin:8px 0;font-size:.9rem}
 .warn code{background:rgba(0,0,0,.4);padding:1px 6px;border-radius:3px;color:#ffd166}
 .hidden{display:none}
+.online{background:rgba(159,18,57,.08);border:1px solid rgba(159,18,57,.35);border-radius:10px;padding:10px 12px;margin:8px 0}
+.online .controls{margin:0}
+.online ol{margin:8px 0 2px;padding-left:20px}
+.online li{margin:3px 0}
+.btn.on{background:#14532d;border-color:#22c55e}
 .row-label{color:var(--muted);font-size:.9rem;margin-right:4px}
 details{margin-top:14px;border-top:1px solid #1b222c;padding-top:14px}
 details summary{cursor:pointer;color:var(--muted);user-select:none;padding:6px 0}
@@ -149,6 +154,24 @@ footer{border-top:1px solid #1b222c;color:#9aa4af;padding:24px 0;margin-top:24px
       <span class="muted" id="volLabel" style="min-width:36px">80%</span>
 
       <span class="muted" style="font-size:.85rem">Reload the game to apply new shader/volume</span>
+    </div>
+
+    <!-- Online room (netplay) -->
+    <div class="online hidden" id="onlineBox">
+      <div class="controls">
+        <button class="btn primary" id="btn-online">🌐 Play online with friends</button>
+        <button class="btn hidden" id="btn-invite">🔗 Copy invite link</button>
+        <span class="muted" id="onlineStatus"></span>
+      </div>
+      <div class="muted hidden" id="onlineHelp">
+        <ol>
+          <li><strong>Host:</strong> click the <strong>🌐 Netplay</strong> button in the emulator's bottom bar → type your name → <strong>Create a Room</strong> (password optional).</li>
+          <li>Click <strong>🔗 Copy invite link</strong> and send it to your group (WhatsApp, Discord…).</li>
+          <li><strong>Friends:</strong> open the link, click <strong>🌐 Netplay</strong> → pick the room → <strong>Join</strong>. The host's screen is streamed to everyone; each player controls their own player slot.</li>
+        </ol>
+        <span id="onlineCustomNote" class="hidden">⚠️ Custom ROM: every friend must load the <strong>same file with the same file name</strong> and the same system, then turn on online mode.</span>
+        Online mode uses the newest (beta) emulator build — if something breaks, just turn it off.
+      </div>
     </div>
 
     <div class="warn hidden" id="biosNeededWarn"></div>
@@ -262,6 +285,23 @@ footer{border-top:1px solid #1b222c;color:#9aa4af;padding:24px 0;margin-top:24px
 const EJS_CDN = "https://cdn.emulatorjs.org/stable/data/";
 const CATALOG_URL = "games.json";
 
+/* =====================================================================
+                    ONLINE ROOMS (NETPLAY)
+   NETPLAY_SERVER = URL of your free room server on Render
+   (e.g. "https://nagcoop-netplay.onrender.com"). Empty = online button hidden.
+   Netplay over WebRTC only exists in the newest EmulatorJS build, so
+   online mode loads "latest"; normal play keeps using "stable".
+   ===================================================================== */
+const NETPLAY_SERVER  = "";
+const EJS_CDN_ONLINE  = "https://cdn.emulatorjs.org/latest/data/";
+/* STUN = free, works on most home connections.
+   Friends on 4G / CGNAT may need a TURN server: create a free account at
+   metered.ca (Open Relay), copy the "ICE Server Array" and append it here. */
+const NETPLAY_ICE = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" }
+];
+
 /* DOM */
 const catalogSection = document.getElementById('catalogSection');
 const playerSection  = document.getElementById('playerSection');
@@ -289,6 +329,12 @@ const manualBiosLabel= document.getElementById('manualBiosLabel');
 const manualParent   = document.getElementById('manualParent');
 const manualParentRow= document.getElementById('manualParentRow');
 const btnManualRun   = document.getElementById('btn-manualRun');
+const onlineBox      = document.getElementById('onlineBox');
+const btnOnline      = document.getElementById('btn-online');
+const btnInvite      = document.getElementById('btn-invite');
+const onlineStatus   = document.getElementById('onlineStatus');
+const onlineHelp     = document.getElementById('onlineHelp');
+const onlineCustomNote = document.getElementById('onlineCustomNote');
 
 /* =====================================================================
                     SYSTEM DATABASE
@@ -555,6 +601,7 @@ function handleDeepLink(){
   const params = new URLSearchParams(location.search);
   const id = params.get('game');
   if (!id) return;
+  if (params.get('online') === '1' && NETPLAY_SERVER) setOnline(true, false);
   const g = CATALOG.find(x => x.id === id);
   if (g) playGame(g, false);
 }
@@ -592,19 +639,40 @@ async function toNamedBytes(src){
    ("t.split is not a function") and extracts BIOS zips, which breaks neogeo.zip.
    So BIOS/parent files are written into the emulator FS by us, untouched, right
    next to the ROM, during the BIOS step. */
+function writeExtras(emu, extras){
+  const FS = emu.gameManager.FS;
+  const full = "/" + (emu.fileName || "game");
+  const dir = full.substring(0, full.length - full.split("/").pop().length);
+  for (const f of extras) {
+    try { FS.writeFile(dir + f.name, f.bytes); }
+    catch (e) { console.error('[nagcoop] failed to write', f.name, e); }
+  }
+}
 function patchEmu(emu, extras){
-  if (!extras.length || !emu || typeof emu.downloadBios !== 'function') return;
-  const origBios = emu.downloadBios.bind(emu);
-  emu.downloadBios = async function(){
-    await origBios(); // string BIOS for non-arcade systems is still handled by EJS
-    const FS = this.gameManager.FS;
-    const full = "/" + (this.fileName || "game");
-    const dir = full.substring(0, full.length - full.split("/").pop().length);
-    for (const f of extras) {
-      try { FS.writeFile(dir + f.name, f.bytes); }
-      catch (e) { console.error('[nagcoop] failed to write', f.name, e); }
-    }
-  };
+  if (!extras.length || !emu) return;
+  if (typeof emu.downloadBios === 'function') {
+    // stable (4.2.x)
+    const origBios = emu.downloadBios.bind(emu);
+    emu.downloadBios = async function(){
+      await origBios(); // string BIOS for non-arcade systems is still handled by EJS
+      writeExtras(this, extras);
+    };
+  } else if (typeof emu.download === 'function') {
+    // latest (4.3+, used by online mode): one download(url, type) for everything
+    const origDownload = emu.download.bind(emu);
+    emu.download = async function(url, type){
+      const r = await origDownload(url, type);
+      if (type && type.name === 'BIOS') writeExtras(this, extras);
+      return r;
+    };
+  }
+}
+
+/* Same game => same numeric room id for every player (EmulatorJS needs a number). */
+function netplayId(key){
+  let h = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) { h ^= key.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return ((h >>> 0) % 2147483646) + 1;
 }
 
 /**
@@ -656,12 +724,20 @@ async function startEmu(romSrc, uiCore, opts = {}){
     ? new w.File([romSrc], romSrc.name, { type: romSrc.type })
     : new URL(romSrc, location.href).href;
 
+  const online = onlineMode && !!NETPLAY_SERVER && !!opts.netplayKey;
+  const cdn = online ? EJS_CDN_ONLINE : EJS_CDN;
+
   w.EJS_player        = "#game";
   w.EJS_core          = core;
   w.EJS_gameUrl       = rom;
   w.EJS_startOnLoaded = true;
   w.EJS_color         = "#9f1239";
-  w.EJS_pathtodata    = EJS_CDN;
+  w.EJS_pathtodata    = cdn;
+  if (online) {
+    w.EJS_netplayServer     = NETPLAY_SERVER;
+    w.EJS_netplayICEServers = NETPLAY_ICE;
+    w.EJS_gameID            = netplayId(opts.netplayKey);
+  }
   w.EJS_volume        = (parseInt(volInp.value, 10) || 80) / 100;
   w.EJS_language      = "en-US";
   w.EJS_disableAutoLang = false; // avoids the pt-PT.json 404
@@ -683,7 +759,7 @@ async function startEmu(romSrc, uiCore, opts = {}){
   });
 
   const s = w.document.createElement("script");
-  s.src = EJS_CDN + "loader.js";
+  s.src = cdn + "loader.js";
   s.onerror = () => alert("Failed to load the emulator (loader). Check your connection.");
   w.document.body.appendChild(s);
   frame.focus();
@@ -699,6 +775,7 @@ function showPlayerFor(system, title){
   // Contextual warnings
   arcadeWarn.classList.toggle('hidden', !isArcadeFamily(system));
   heavyWarn .classList.toggle('hidden', !isHeavy(system));
+  onlineBox .classList.toggle('hidden', !NETPLAY_SERVER);
 
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -746,15 +823,19 @@ async function playGame(g, pushState = true){
   if (pushState) {
     const url = new URL(location.href);
     url.searchParams.set('game', g.id);
+    if (onlineMode) url.searchParams.set('online', '1'); else url.searchParams.delete('online');
     history.pushState({ gameId: g.id }, '', url);
   }
+  relaunch = () => playGame(g, false);
+  inviteGameId = g.id;
   showPlayerFor(g.system, g.title);
+  syncOnlineUI();
 
   if (g.id.startsWith('EXAMPLE')) {
     alert(`"${g.title}" is an example slot. Edit games.json to point to your own ROM at: ${g.rom}`);
   }
 
-  const opts = { gameName: g.id };
+  const opts = { gameName: g.id, netplayKey: 'game:' + g.id };
   if (g.parent) opts.parent = g.parent;
 
   const bios = await resolveBios(g.system, g.bios);
@@ -777,12 +858,14 @@ btnBack.addEventListener('click', () => {
   catalogSection.classList.remove('hidden');
   const url = new URL(location.href);
   url.searchParams.delete('game');
+  url.searchParams.delete('online');
   history.pushState({}, '', url);
 });
 
 window.addEventListener('popstate', () => {
   const params = new URLSearchParams(location.search);
   const id = params.get('game');
+  if (NETPLAY_SERVER) setOnline(params.get('online') === '1', false);
   if (id) { const g = CATALOG.find(x => x.id === id); if (g) playGame(g, false); }
   else { playToken++; clearPlayer(); playerSection.classList.add('hidden'); catalogSection.classList.remove('hidden'); }
 });
@@ -790,6 +873,71 @@ window.addEventListener('popstate', () => {
 btnFull.addEventListener("click", () => { if (box.requestFullscreen) box.requestFullscreen(); });
 document.addEventListener('fullscreenchange', () => {
   document.body.style.overflow = document.fullscreenElement ? 'hidden' : '';
+});
+
+/* =====================================================================
+                         ONLINE MODE (NETPLAY)
+   ===================================================================== */
+let onlineMode   = false;
+let relaunch     = null;   // restarts whatever is playing (catalog or custom ROM)
+let inviteGameId = null;   // catalog id for the invite link (null = custom ROM)
+let serverAwake  = null;
+
+/* Free Render servers sleep when idle; the first request wakes them (~30-60 s). */
+function wakeServer(){
+  if (serverAwake) return serverAwake;
+  onlineStatus.textContent = '⏳ Waking up the room server (up to ~1 min on first use)…';
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 90000);
+  serverAwake = fetch(NETPLAY_SERVER.replace(/\/+$/, '') + '/list?domain=&game_id=0', { signal: ctrl.signal, cache: 'no-store' })
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); onlineStatus.textContent = '✅ Room server online'; return true; })
+    .catch(e => {
+      console.warn('[nagcoop] netplay server', e);
+      onlineStatus.textContent = '❌ Room server not responding — try again in a minute.';
+      serverAwake = null;
+      return false;
+    })
+    .finally(() => clearTimeout(timer));
+  return serverAwake;
+}
+
+function syncOnlineUI(){
+  btnOnline.textContent = onlineMode ? '🌐 Online mode: ON (click to turn off)' : '🌐 Play online with friends';
+  btnOnline.classList.toggle('on', onlineMode);
+  btnOnline.classList.toggle('primary', !onlineMode);
+  btnInvite.classList.toggle('hidden', !onlineMode);
+  onlineHelp.classList.toggle('hidden', !onlineMode);
+  onlineCustomNote.classList.toggle('hidden', !!inviteGameId);
+  if (!onlineMode) onlineStatus.textContent = '';
+}
+
+function setOnline(on, updateUrl = true){
+  onlineMode = !!on;
+  if (updateUrl && inviteGameId) {
+    const url = new URL(location.href);
+    if (onlineMode) url.searchParams.set('online', '1'); else url.searchParams.delete('online');
+    history.replaceState(history.state, '', url);
+  }
+  syncOnlineUI();
+  if (onlineMode) wakeServer();
+}
+
+btnOnline.addEventListener('click', () => {
+  setOnline(!onlineMode);
+  if (relaunch) relaunch();
+});
+
+btnInvite.addEventListener('click', async () => {
+  const url = new URL(location.origin + location.pathname);
+  if (inviteGameId) { url.searchParams.set('game', inviteGameId); url.searchParams.set('online', '1'); }
+  const link = url.href;
+  try {
+    await navigator.clipboard.writeText(link);
+    btnInvite.textContent = '✅ Link copied!';
+    setTimeout(() => btnInvite.textContent = '🔗 Copy invite link', 2000);
+  } catch (e) {
+    prompt('Copy this link and send it to your friends:', link);
+  }
 });
 
 /* =====================================================================
@@ -840,7 +988,7 @@ btnManualRun.addEventListener('click', async () => {
     if (!ok) return;
   }
 
-  const opts = {};
+  const opts = { netplayKey: 'rom:' + sys + ':' + f.name };
   if (biosOf(sys)) {
     await manualBiosSave;
     const picked = manualBios.files && manualBios.files[0];
@@ -852,7 +1000,10 @@ btnManualRun.addEventListener('click', async () => {
   if (parent) opts.parent = parent;
 
   playToken++;
+  relaunch = () => btnManualRun.click();
+  inviteGameId = null;
   showPlayerFor(sys, 'Custom ROM — ' + f.name);
+  syncOnlineUI();
   renderBiosPanel(sys, () => {
     // BIOS changed in the player: drop the uploader pick so the vault wins, then relaunch
     manualBios.value = '';
