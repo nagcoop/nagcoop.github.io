@@ -302,6 +302,48 @@ const NETPLAY_ICE = [
   { urls: "stun:stun1.l.google.com:19302" }
 ];
 
+/* =====================================================================
+                   DEFAULT CONTROLS (2 players)
+   EmulatorJS only maps Player 1 by default — a 2nd gamepad would be
+   assigned to Player 2 but with no buttons. Here every player gets the
+   standard gamepad layout, and the keyboard is split in two:
+     P1 (main block): W A S D + J K U I (Neo Geo A B C D), Q E, V = coin, Enter = start
+     P2 (arrows + numpad): arrows + Num1 Num2 Num4 Num5, Num7 Num8, Num- = coin, Num+ = start
+   Players who already saved their own controls keep them
+   (Control Settings → Reset loads these defaults).
+   ===================================================================== */
+const PAD = {
+  0: "BUTTON_2", 1: "BUTTON_4", 2: "SELECT", 3: "START",
+  4: "DPAD_UP", 5: "DPAD_DOWN", 6: "DPAD_LEFT", 7: "DPAD_RIGHT",
+  8: "BUTTON_1", 9: "BUTTON_3", 10: "LEFT_TOP_SHOULDER", 11: "RIGHT_TOP_SHOULDER",
+  12: "LEFT_BOTTOM_SHOULDER", 13: "RIGHT_BOTTOM_SHOULDER",
+  14: "LEFT_STICK", 15: "RIGHT_STICK",
+  16: "LEFT_STICK_X:+1", 17: "LEFT_STICK_X:-1", 18: "LEFT_STICK_Y:+1", 19: "LEFT_STICK_Y:-1",
+  20: "RIGHT_STICK_X:+1", 21: "RIGHT_STICK_X:-1", 22: "RIGHT_STICK_Y:+1", 23: "RIGHT_STICK_Y:-1"
+};
+const KEYS_P1 = {
+  0: "j", 1: "u", 2: "v", 3: "enter",
+  4: "w", 5: "s", 6: "a", 7: "d",
+  8: "k", 9: "i", 10: "q", 11: "e", 12: "tab", 13: "r",
+  16: "h", 17: "f", 18: "g", 19: "t"
+};
+const KEYS_P2 = {
+  0: "numpad 1", 1: "numpad 4", 2: "subtract", 3: "add",
+  4: "up arrow", 5: "down arrow", 6: "left arrow", 7: "right arrow",
+  8: "numpad 2", 9: "numpad 5", 10: "numpad 7", 11: "numpad 8", 12: "numpad 9", 13: "numpad 6"
+};
+function buildControls(){
+  const player = (keys) => {
+    const p = {};
+    for (const [i, pad] of Object.entries(PAD)) p[i] = { value: keys[i] || "", value2: pad };
+    return p;
+  };
+  const p1 = player(KEYS_P1);
+  p1[24] = { value: "1" }; p1[25] = { value: "2" }; p1[26] = { value: "3" }; // EmulatorJS hotkeys
+  p1[27] = {}; p1[28] = {}; p1[29] = {};
+  return { 0: p1, 1: player(KEYS_P2), 2: player({}), 3: player({}) };
+}
+
 /* DOM */
 const catalogSection = document.getElementById('catalogSection');
 const playerSection  = document.getElementById('playerSection');
@@ -738,6 +780,7 @@ async function startEmu(romSrc, uiCore, opts = {}){
     w.EJS_netplayICEServers = NETPLAY_ICE;
     w.EJS_gameID            = netplayId(opts.netplayKey);
   }
+  w.EJS_defaultControls = buildControls();
   w.EJS_volume        = (parseInt(volInp.value, 10) || 80) / 100;
   w.EJS_language      = "en-US";
   w.EJS_disableAutoLang = false; // avoids the pt-PT.json 404
