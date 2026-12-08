@@ -812,7 +812,7 @@ async function startEmu(romSrc, uiCore, opts = {}){
   Object.defineProperty(w, 'EJS_emulator', {
     configurable: true,
     get(){ return emuRef; },
-    set(v){ emuRef = v; patchEmu(v, extras); hookNetplay(v); }
+    set(v){ emuRef = v; patchEmu(v, extras); hookNetplay(v, w.document); }
   });
 
   const s = w.document.createElement("script");
@@ -1018,7 +1018,33 @@ const btnLost    = document.getElementById('btn-lost');
 const slotsWrap  = document.getElementById('slotsWrap');
 const slotsSel   = document.getElementById('slotsSel');
 
-function hookNetplay(emu){
+/* The "Create a room" dialog only offers 2/3/4 — swap it for 2..ROOM_MAX (default ROOM_MAX). */
+function widenMaxPlayers(doc){
+  if (!doc || doc.__nagcoopMax) return;
+  doc.__nagcoopMax = true;
+  const fix = (root) => {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll('select').forEach(sel => {
+      const vals = Array.from(sel.options).map(o => o.value).join(',');
+      if (vals !== '2,3,4') return;
+      sel.innerHTML = '';
+      for (let n = 2; n <= ROOM_MAX; n++) {
+        const o = doc.createElement('option');
+        o.value = String(n); o.textContent = String(n);
+        if (n === ROOM_MAX) o.selected = true;
+        sel.appendChild(o);
+      }
+    });
+  };
+  const start = () => {
+    fix(doc.body);
+    new MutationObserver(muts => muts.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1) fix(n); })))
+      .observe(doc.body, { childList: true, subtree: true });
+  };
+  if (doc.body) start(); else doc.addEventListener('DOMContentLoaded', start);
+}
+
+function hookNetplay(emu, doc){
   const np = emu && emu.netplay;
   Q.emu = emu; Q.np = null; Q.order = []; Q.coreRaw = null;
   if (!np || np.__nagcoop) return;
@@ -1030,9 +1056,13 @@ function hookNetplay(emu){
   np.__nagcoop = true;
   Q.np = np;
 
-  // 1) bigger rooms
+  // 1) bigger rooms: the dialog offers 2..ROOM_MAX and the server gets that number
+  widenMaxPlayers(doc);
   const origOpen = np.openRoom.bind(np);
-  np.openRoom = (rn, mp, pw) => origOpen(rn, ROOM_MAX, pw);
+  np.openRoom = (rn, mp, pw) => {
+    const n = parseInt(mp, 10);
+    return origOpen(rn, Math.min(ROOM_MAX, Math.max(2, isNaN(n) ? ROOM_MAX : n)), pw);
+  };
 
   // 2) player slot comes from the shared queue
   const origIdx = np.getUserIndex.bind(np);
