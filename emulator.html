@@ -192,6 +192,9 @@ footer{border-top:1px solid #1b222c;color:#9aa4af;padding:24px 0;margin-top:24px
         <strong>🏆 Winner stays</strong>
         <span id="queueSlots"></span>
         <button class="btn primary hidden" id="btn-lost">🏳️ I lost — next!</button>
+        <label class="muted hidden" id="fpsWrap">Stream
+          <select id="fpsSel"><option value="60">60 fps</option><option value="30">30 fps (lighter)</option></select>
+        </label>
         <label class="muted hidden" id="slotsWrap">Players per match
           <select id="slotsSel"><option>1</option><option selected>2</option><option>3</option><option>4</option></select>
         </label>
@@ -1052,8 +1055,10 @@ btnInvite.addEventListener('click', async () => {
    ===================================================================== */
 const ROOM_MAX  = 8;
 const STREAM_WIDTH = 640;       // px sent to friends (retro games are 256–384 px wide anyway)
-const STREAM_FPS = 60;          // EmulatorJS hard-codes 30; retro games run at 60
-const STREAM_KBPS = 2500, STREAM_KBPS_RELAY = 1200;
+const STREAM_FPS = 60;          // capture rate (EmulatorJS hard-codes 30; retro games run at 60)
+const STREAM_KBPS = { 60: 2500, 30: 1500 }, STREAM_KBPS_RELAY = { 60: 1200, 30: 800 };
+let streamFps = 60;             // what the host actually sends — switchable live (60 / 30)
+try { if (localStorage.getItem('nagcoop_fps') === '30') streamFps = 30; } catch (e) {}
 const SPECTATOR = 99;
 const Q = { emu: null, np: null, order: [], slots: 2, coreRaw: null };
 
@@ -1133,8 +1138,9 @@ function hookNetplay(emu, doc){
         const c = emu.frontend && emu.frontend.canvas;
         const w = (c && c.width) || 0;
         p.degradationPreference = 'maintain-framerate';
-        p.encodings[0].maxFramerate = STREAM_FPS;
-        p.encodings[0].maxBitrate = usingRelay ? STREAM_KBPS_RELAY * 1000 : STREAM_KBPS * 1000;
+        p.encodings[0].maxFramerate = streamFps;
+        p.encodings[0].maxBitrate = (usingRelay ? STREAM_KBPS_RELAY : STREAM_KBPS)[streamFps] * 1000;
+        pc.__nagcoopRelay = !!usingRelay;
         p.encodings[0].scaleResolutionDownBy = w > STREAM_WIDTH ? w / STREAM_WIDTH : 1;
         sender.setParameters(p).catch(() => {});
       } catch (e) {}
@@ -1273,6 +1279,21 @@ slotsSel.addEventListener('change', () => {
   hostSetOrder(slots.concat(seq.slice(n).filter(id => ids.includes(id))));
 });
 
+/* host: switch the stream between 60 and 30 fps without restarting the room */
+const fpsWrap = document.getElementById('fpsWrap');
+const fpsSel  = document.getElementById('fpsSel');
+fpsSel.value = String(streamFps);
+fpsSel.addEventListener('change', () => {
+  streamFps = fpsSel.value === '30' ? 30 : 60;
+  try { localStorage.setItem('nagcoop_fps', String(streamFps)); } catch (e) {}
+  const np = Q.np;
+  if (!np || !np.owner) return;
+  Object.values(np.peerConnections || {}).forEach(pd => {
+    const pc = pd && pd.pc;
+    if (pc && typeof np.adjustVideoBitrate === 'function') np.adjustVideoBitrate(pc, pc.__nagcoopRelay);
+  });
+});
+
 btnLost.addEventListener('click', () => {
   if (!Q.np) return;
   if (Q.np.owner) rotate(Q.np.playerID); else qSend({ lost: Q.np.playerID });
@@ -1298,6 +1319,7 @@ function renderQueue(){
   const myIdx = Q.order.indexOf(me);
   btnLost.classList.toggle('hidden', !(myIdx >= 0 && myIdx < Q.slots && waiting.length));
   slotsWrap.classList.toggle('hidden', !Q.np.owner);
+  fpsWrap.classList.toggle('hidden', !Q.np.owner);
   if (Q.np.owner) slotsSel.value = String(Q.slots);
 }
 setInterval(renderQueue, 1500); // catches room closed / host left
