@@ -197,6 +197,7 @@ footer{border-top:1px solid #1b222c;color:#9aa4af;padding:24px 0;margin-top:24px
         </label>
       </div>
       <div class="muted" id="queueLine"></div>
+      <div class="muted" id="netLine" style="margin-top:6px"></div>
     </div>
 
     <div class="warn hidden" id="biosNeededWarn"></div>
@@ -1258,6 +1259,59 @@ function renderQueue(){
   if (Q.np.owner) slotsSel.value = String(Q.slots);
 }
 setInterval(renderQueue, 1500); // catches room closed / host left
+
+/* ---- connection meter: shows what WebRTC is doing, so a black screen has a reason ---- */
+const netLine = document.getElementById('netLine');
+const netPrev = {};
+async function netMeter(){
+  const emu = Q.emu, np = emu && emu.netplay;
+  if (!np || !emu.isNetplay) { netLine.textContent = ''; return; }
+  const peers = np.peerConnections || {};
+  const ids = Object.keys(peers);
+  if (!ids.length) {
+    netLine.textContent = np.owner ? '📡 Waiting for friends to connect…' : '📡 Waiting for the host to start the video connection…';
+    return;
+  }
+  const parts = [];
+  for (const id of ids) {
+    const pc = peers[id] && peers[id].pc;
+    if (!pc) continue;
+    let route = '', kbps = 0, fps = 0, size = '', frames = 0;
+    try {
+      const stats = await pc.getStats();
+      const byId = {};
+      stats.forEach(s => { byId[s.id] = s; });
+      stats.forEach(s => {
+        if (s.type === 'candidate-pair' && (s.nominated || s.selected) && s.state === 'succeeded') {
+          const l = byId[s.localCandidateId], r = byId[s.remoteCandidateId];
+          const t = [l && l.candidateType, r && r.candidateType];
+          route = t.includes('relay') ? 'via TURN relay' : (t.includes('srflx') || t.includes('prflx')) ? 'direct (internet)' : 'direct (local network)';
+        }
+        const rtp = np.owner ? (s.type === 'outbound-rtp' && s.kind === 'video') : (s.type === 'inbound-rtp' && s.kind === 'video');
+        if (rtp) {
+          const bytes = np.owner ? s.bytesSent : s.bytesReceived;
+          const key = id + (np.owner ? 'o' : 'i');
+          const prev = netPrev[key];
+          if (prev) kbps = Math.round((bytes - prev.bytes) * 8 / ((s.timestamp - prev.t) / 1000) / 1000);
+          netPrev[key] = { bytes, t: s.timestamp };
+          fps = Math.round(s.framesPerSecond || 0);
+          frames = (np.owner ? s.framesEncoded : s.framesDecoded) || 0;
+          if (s.frameWidth) size = s.frameWidth + '×' + s.frameHeight;
+        }
+      });
+    } catch (e) {}
+    const state = pc.connectionState || pc.iceConnectionState || '?';
+    let line;
+    if (state === 'failed') line = '❌ connection failed — the network blocked it (needs a TURN server)';
+    else if (state !== 'connected') line = '⏳ ' + state + '…';
+    else if (!frames) line = np.owner ? '⚠️ connected ' + route + ' but no video is being sent — keep this tab visible' : '⚠️ connected ' + route + ' but no video arriving — host must keep the game tab visible';
+    else line = '✅ ' + route + ' · ' + (fps || '?') + ' fps' + (size ? ' · ' + size : '') + ' · ' + kbps + ' kbps';
+    const pid = Object.keys(np.players || {}).find(k => np.players[k] && np.players[k].socketId === id);
+    parts.push((np.owner ? (pid ? qName(pid) : 'friend') + ': ' : '') + line);
+  }
+  netLine.textContent = '📡 ' + (np.owner ? 'Streaming to ' + parts.length + ' — ' : '') + parts.join('  |  ');
+}
+setInterval(() => { netMeter().catch(() => {}); }, 2000);
 
 /* =====================================================================
               JOIN FROM AN INVITE LINK  (?room=...&rn=...&host=...)
