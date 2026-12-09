@@ -109,6 +109,17 @@ footer{border-top:1px solid #1b222c;color:#9aa4af;padding:24px 0;margin-top:24px
 
 <main class="wrap">
 
+  <!-- Invitation to an online room (opened from an invite link) -->
+  <section class="panel online hidden" id="inviteBanner">
+    <div><strong>🎟️ <span id="inviteTitle"></span></strong></div>
+    <div class="muted" id="inviteHint" style="margin:6px 0"></div>
+    <div class="controls">
+      <input type="text" id="joinName" maxlength="20" placeholder="Your name" />
+      <button class="btn primary" id="btn-join" disabled>▶ Join room</button>
+      <span class="muted" id="joinStatus"></span>
+    </div>
+  </section>
+
   <!-- ============================================================
        CATALOG
        ============================================================ -->
@@ -655,6 +666,7 @@ volInp.addEventListener('input', () => volLabel.textContent = volInp.value + '%'
 
 function handleDeepLink(){
   const params = new URLSearchParams(location.search);
+  if (INVITE) setupInvite();
   const id = params.get('game');
   if (!id) return;
   if (params.get('online') === '1' && NETPLAY_SERVER) setOnline(true, false);
@@ -938,6 +950,7 @@ document.addEventListener('fullscreenchange', () => {
 let onlineMode   = false;
 let relaunch     = null;   // restarts whatever is playing (catalog or custom ROM)
 let inviteGameId = null;   // catalog id for the invite link (null = custom ROM)
+let lastCustom   = null;   // { name, sys } of the custom ROM being played
 let serverAwake  = null;
 
 /* Free Render servers sleep when idle; the first request wakes them (~30-60 s). */
@@ -984,10 +997,29 @@ btnOnline.addEventListener('click', () => {
   if (relaunch) relaunch();
 });
 
-btnInvite.addEventListener('click', async () => {
+/* Invite link: once you're in a room it carries the room id, so friends land
+   straight on a "Join room" button. */
+function buildInvite(){
   const url = new URL(location.origin + location.pathname);
-  if (inviteGameId) { url.searchParams.set('game', inviteGameId); url.searchParams.set('online', '1'); }
-  const link = url.href;
+  if (inviteGameId) url.searchParams.set('game', inviteGameId);
+  url.searchParams.set('online', '1');
+  const emu = Q.emu, np = emu && emu.netplay;
+  const inRoom = !!(np && emu.isNetplay && np.extra && np.extra.sessionid);
+  if (inRoom) {
+    url.searchParams.set('room', np.extra.sessionid);
+    url.searchParams.set('rn', np.extra.room_name || 'Room');
+    if (np.name) url.searchParams.set('host', np.name);
+    if (!inviteGameId && lastCustom) { url.searchParams.set('rom', lastCustom.name); url.searchParams.set('sys', lastCustom.sys); }
+  }
+  return { link: url.href, inRoom };
+}
+
+btnInvite.addEventListener('click', async () => {
+  const { link, inRoom } = buildInvite();
+  if (!inRoom) {
+    onlineStatus.textContent = '👉 Create the room first (🌐 Netplay → Create a Room), then copy the link — it will open straight into your room.';
+    return;
+  }
   try {
     await navigator.clipboard.writeText(link);
     btnInvite.textContent = '✅ Link copied!';
@@ -1204,6 +1236,92 @@ function renderQueue(){
 setInterval(renderQueue, 1500); // catches room closed / host left
 
 /* =====================================================================
+              JOIN FROM AN INVITE LINK  (?room=...&rn=...&host=...)
+   ===================================================================== */
+const INVITE = (() => {
+  const p = new URLSearchParams(location.search);
+  const room = p.get('room');
+  if (!room) return null;
+  return { room, rn: p.get('rn') || 'Room', host: p.get('host') || '', rom: p.get('rom') || '', sys: p.get('sys') || '', game: p.get('game') || '' };
+})();
+const inviteBanner = document.getElementById('inviteBanner');
+const inviteTitle  = document.getElementById('inviteTitle');
+const inviteHint   = document.getElementById('inviteHint');
+const joinName     = document.getElementById('joinName');
+const btnJoin      = document.getElementById('btn-join');
+const joinStatus   = document.getElementById('joinStatus');
+let joinTimer = null;
+let joinHold = 0;   // keeps a hint on screen for a moment
+
+function setupInvite(){
+  if (!INVITE || !NETPLAY_SERVER) return;
+  inviteBanner.classList.remove('hidden');
+  inviteTitle.textContent = (INVITE.host || 'A friend') + ' invited you to the room "' + INVITE.rn + '"';
+  try { joinName.value = localStorage.getItem('nagcoop_name') || ''; } catch (e) {}
+  setOnline(true, false);
+  if (INVITE.rom) {
+    inviteHint.innerHTML = '';
+    inviteHint.append('This room plays a custom ROM. Below, open ');
+    const b1 = document.createElement('strong'); b1.textContent = '⚙️ Advanced — Load a custom ROM'; inviteHint.append(b1);
+    inviteHint.append(', pick ');
+    const b2 = document.createElement('strong'); b2.textContent = INVITE.rom; inviteHint.append(b2);
+    inviteHint.append(' (same file name, plus its BIOS if asked) and start it. Then type your name and click Join room.');
+    const det = manualSystem.closest('details');
+    if (det) det.open = true;
+    if (INVITE.sys && Array.from(manualSystem.options).some(o => o.value === INVITE.sys)) {
+      manualSystem.value = INVITE.sys;
+      manualSystem.dispatchEvent(new Event('change'));
+    }
+  } else {
+    inviteHint.textContent = 'The game is loading. When it starts, type your name and click Join room.';
+  }
+  setInterval(updateJoinButton, 700);
+}
+
+function joinReady(){
+  const emu = Q.emu;
+  return !!(onlineMode && emu && emu.netplay && emu.gameManager && !emu.isNetplay);
+}
+
+function updateJoinButton(){
+  if (!INVITE) return;
+  const emu = Q.emu;
+  if (emu && emu.isNetplay) {            // inside the room: banner done
+    inviteBanner.classList.add('hidden');
+    if (joinTimer) { clearTimeout(joinTimer); joinTimer = null; }
+    return;
+  }
+  btnJoin.disabled = !joinReady();
+  if (!joinTimer && Date.now() > joinHold) {
+    if (INVITE.rom && lastCustom && lastCustom.name !== INVITE.rom) {
+      joinStatus.textContent = '⚠️ Your file is "' + lastCustom.name + '" — it must be named "' + INVITE.rom + '".';
+    } else if (btnJoin.disabled) {
+      joinStatus.textContent = INVITE.rom && !lastCustom ? '⏳ Waiting for you to start the ROM…' : '⏳ Waiting for the game to start…';
+    } else {
+      joinStatus.textContent = '✅ Ready!';
+    }
+  }
+}
+
+btnJoin.addEventListener('click', () => {
+  const name = joinName.value.trim();
+  if (!name) { joinStatus.textContent = '👉 Type your name first.'; joinHold = Date.now() + 4000; joinName.focus(); return; }
+  if (!joinReady()) return;
+  try { localStorage.setItem('nagcoop_name', name); } catch (e) {}
+  const np = Q.emu.netplay;
+  np.name = name;                                    // skips the emulator's own name prompt
+  try { if (!np.isMenuCreated()) np.createNetplayMenu(); np.openMenu(); } catch (e) { console.warn('[nagcoop] netplay menu', e); }
+  try { if (np._ensureRemoteAudioContext) np._ensureRemoteAudioContext(); } catch (e) {}
+  joinStatus.textContent = '⏳ Joining…';
+  np.joinRoom(INVITE.room, INVITE.rn, ROOM_MAX, null);
+  playerSection.scrollIntoView({ behavior: 'smooth' });
+  joinTimer = setTimeout(() => {
+    joinTimer = null;
+    if (!(Q.emu && Q.emu.isNetplay)) joinStatus.textContent = '❌ Could not join — the room may have closed. Ask the host for a new link.';
+  }, 15000);
+});
+
+/* =====================================================================
                           MANUAL UPLOADER
    ===================================================================== */
 
@@ -1265,6 +1383,7 @@ btnManualRun.addEventListener('click', async () => {
   playToken++;
   relaunch = () => btnManualRun.click();
   inviteGameId = null;
+  lastCustom = { name: f.name, sys };
   showPlayerFor(sys, 'Custom ROM — ' + f.name);
   syncOnlineUI();
   renderBiosPanel(sys, () => {
