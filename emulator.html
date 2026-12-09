@@ -1141,6 +1141,28 @@ function hookNetplay(emu, doc){
     };
   }
 
+  // 1c) no double inputs: EmulatorJS sends each guest button through the WebRTC data
+  //     channel AND again through the room server ("sync-control"). The host applied
+  //     both, so one quick punch arrived twice. Keep only the data channel when it's open.
+  const dcOpen = () => Object.values(np.peerConnections || {})
+    .some(pd => pd && pd.dataChannel && pd.dataChannel.readyState === 'open');
+  const origSendMsg = np.sendMessage.bind(np);
+  np.sendMessage = (d) => {
+    if (d && d['sync-control'] && !np.owner && dcOpen()) return;          // guest: don't send the copy
+    return origSendMsg(d);
+  };
+  if (typeof np.dataMessage === 'function') {
+    const origDataMsg = np.dataMessage.bind(np);
+    np.dataMessage = (d) => {
+      if (d && d['sync-control'] && np.owner && dcOpen()) {               // host: ignore the copy
+        const rest = Object.assign({}, d); delete rest['sync-control'];
+        if (Object.keys(rest).length) origDataMsg(rest);
+        return;
+      }
+      return origDataMsg(d);
+    };
+  }
+
   // 2) player slot comes from the shared queue
   const origIdx = np.getUserIndex.bind(np);
   np.getUserIndex = () => {
