@@ -1056,7 +1056,8 @@ btnInvite.addEventListener('click', async () => {
 const ROOM_MAX  = 8;
 const STREAM_WIDTH = 640;       // px sent to friends (retro games are 256–384 px wide anyway)
 const STREAM_FPS = 60;          // capture rate (EmulatorJS hard-codes 30; retro games run at 60)
-const STREAM_KBPS = { 60: 2500, 30: 1500 }, STREAM_KBPS_RELAY = { 60: 2500, 30: 1500 }; // TURN plan: 1 TB/month
+// Ceilings only: WebRTC measures each friend's connection and sends as much as it can up to this.
+const STREAM_KBPS = { 60: 6000, 30: 3500 }, STREAM_KBPS_RELAY = { 60: 4000, 30: 2500 }; // TURN plan: 1 TB/month
 let streamFps = 60;             // what the host actually sends — switchable live (60 / 30)
 try { if (localStorage.getItem('nagcoop_fps') === '30') streamFps = 30; } catch (e) {}
 const SPECTATOR = 99;
