@@ -182,7 +182,7 @@ footer{border-top:1px solid #1b222c;color:#9aa4af;padding:24px 0;margin-top:24px
         </ol>
         Rooms hold up to <strong>8 people</strong>: who's not playing watches. Use the <strong>🏆 Winner stays</strong> bar below to rotate players.<br>
         <span id="onlineCustomNote" class="hidden">⚠️ Custom ROM: every friend must load the <strong>same file with the same file name</strong> and the same system, then turn on online mode.</span>
-        Online mode uses the newest (beta) emulator build — if something breaks, just turn it off.
+        Online mode uses the newest (beta) emulator build and turns the CRT filter off (it makes streaming heavy). If the host's game gets slow, make the emulator window smaller. If something breaks, just turn online mode off.
       </div>
     </div>
 
@@ -816,7 +816,8 @@ async function startEmu(romSrc, uiCore, opts = {}){
   } else if (romSrc instanceof Blob && romSrc.name) {
     w.EJS_gameName = romSrc.name.replace(/\.[^.]+$/, '');
   }
-  if (shaderSel.value) w.EJS_shader = shaderSel.value;
+  // Online: no shader — the host streams this canvas and the CRT filter makes encoding much heavier
+  if (shaderSel.value && !online) w.EJS_shader = shaderSel.value;
   if (biosForEjs) w.EJS_biosUrl = biosForEjs;
 
   // Patch the instance the moment loader.js creates it (before any download starts)
@@ -1040,6 +1041,8 @@ btnInvite.addEventListener('click', async () => {
    - inputs from people who are only watching are ignored
    ===================================================================== */
 const ROOM_MAX  = 8;
+const STREAM_WIDTH = 640;       // px sent to friends (retro games are 256–384 px wide anyway)
+const STREAM_KBPS = 1500, STREAM_KBPS_RELAY = 700;
 const SPECTATOR = 99;
 const Q = { emu: null, np: null, order: [], slots: 2, coreRaw: null };
 
@@ -1095,6 +1098,27 @@ function hookNetplay(emu, doc){
     const n = parseInt(mp, 10);
     return origOpen(rn, Math.min(ROOM_MAX, Math.max(2, isNaN(n) ? ROOM_MAX : n)), pw);
   };
+
+  // 1b) lighter stream: the host encodes one video per friend, so send ~640 px wide
+  //     instead of the full on-screen canvas (which can be 1500+ px with the CRT filter)
+  if (typeof np.adjustVideoBitrate === 'function') {
+    np.adjustVideoBitrate = function(pc, usingRelay){
+      if (!this.owner) return;
+      try {
+        const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
+        if (!sender) return;
+        const p = sender.getParameters();
+        if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+        const c = emu.frontend && emu.frontend.canvas;
+        const w = (c && c.width) || 0;
+        p.degradationPreference = 'maintain-framerate';
+        p.encodings[0].maxFramerate = 30;
+        p.encodings[0].maxBitrate = usingRelay ? STREAM_KBPS_RELAY * 1000 : STREAM_KBPS * 1000;
+        p.encodings[0].scaleResolutionDownBy = w > STREAM_WIDTH ? w / STREAM_WIDTH : 1;
+        sender.setParameters(p).catch(() => {});
+      } catch (e) {}
+    };
+  }
 
   // 2) player slot comes from the shared queue
   const origIdx = np.getUserIndex.bind(np);
