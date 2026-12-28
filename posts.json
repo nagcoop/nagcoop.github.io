@@ -1,5 +1,29 @@
 [
  {
+  "id": "rescued-from-the-trash-rare-unseen-goldeneye-007-design-notes-unearthe",
+  "title": "Rescued from the Trash: Rare Unseen GoldenEye 007 Design Notes Unearthed by VGHF",
+  "badge": "Retro",
+  "bc": "badge-retro",
+  "cat": "Emulation",
+  "date": "Dec 28, 2026",
+  "rt": "3 min",
+  "desc": "A bound archive of GoldenEye 007 development notes saved from Rare's bin reveals rail-shooter roots, controller guesswork, and lost ideas.",
+  "bg": "N64",
+  "bgc": "#1a0d2a",
+  "tags": [
+   "goldeneye",
+   "n64",
+   "rare",
+   "vghf",
+   "retrogaming"
+  ],
+  "sources": [
+   "https://www.timeextension.com/news/2026/12/pay-attention-007-vghf-receives-rare-unseen-design-notes-from-n64-classic-goldeneye-007"
+  ],
+  "draft_by": "article-bot",
+  "body": "\n<p>Before first-person shooters became slick, sanitized tactical operations, console shooters were practically forged out of the countryside in Twycross, England. In 1997, Rare unleashed <em>GoldenEye 007</em> on the Nintendo 64, radically altering the landscape of 3D gaming and proving that tactical, objective-based gunplay had a thunderous future on home consoles. Decades later, the title remains a pillar of retro gaming lore. Now, a wild piece of that development history has surfaced from absolute obscurity, courtesy of the archivists at the Video Game History Foundation (VGHF).</p><p>The non-profit preservation group recently took custody of a unique dossier crammed with authentic design drafts, hasty sketches, and internal notes from the formative period of the project. The journey this binder took sounds like an espionage plot in its own right: a former Rare staff member reportedly pulled the discarded papers straight out of a studio waste bin, smuggled them home, and had them professionally bound together into a thick book. Kept on the quiet for years, this chaotic paper trail has finally landed in the hands of historians.</p><p>Rather than presenting a neat, curated technical manual, the binder is an unvarnished grab bag of daily game development chaos. The VGHF sent digital copies of the pages to key <em>GoldenEye</em> designers Duncan Botwood and David Doak. In a wonderfully candid twist, neither veteran immediately recognized the specific paperwork inside, proving just how rapidly concepts were thrown around, revised, and abandoned at Rare during the mid-nineties.</p><div class=\"highlight-box\"><p>Saved directly from a studio trash bin and bound for posterity, these loose design scraps give us a raw, unfiltered window into how Rare engineered the greatest console shooter of the 1990s.</p></div><p>To unpack what was actually preserved within the binder, VGHF library director Phil Salvador held an in-depth session with Botwood, setting the newly recovered pages alongside Botwood's personal collection of Top Secret FYEO design sheets. Going through the archive revealed how profoundly the game evolved from its initial pitch into the foundational first-person shooter we actually played on hardware.</p><p>One of the biggest revelations in the notes concerns the game's earliest mechanics. Before it transitioned into a free-roaming shooter with complex multi-level objectives, <em>GoldenEye</em> drew immense creative fuel from Sega's 1994 Model 2 arcade hit, <em>Virtua Cop</em>. The early designs were heavily focused on rail-shooter paradigms and hit-box reactions. Those who remember ancient promotional preview footage from the era might recall that the camera appeared fixed to preset rails—and these handwritten musings confirm just how close Rare was to delivering a blistering arcade-style track shooter rather than an open sandbox.</p><p>The dossier also catches the team trying to solve practical hardware puzzles in the dark. At the time these notes were scribbled down, the developers did not even have access to Nintendo's final three-pronged N64 gamepad. The archive features pure controller guesswork, showing early layouts trying to anticipate how buttons would handle movement, aiming, and firing on hardware the team had yet to hold in their own hands.</p><p>Tied directly to the gameplay feel was the debate over tone and impact. The binder outlines an internal violence scale used to establish boundaries, tracking a spectrum running from <em>Street Fighter</em>, up through <em>Virtua Cop</em> and <em>Doom</em>, all the way to <em>Pulp Fiction</em>. Rare had to balance the license's cinematic prestige with raw visceral action, ultimately carving out a sweet spot that felt lethal without crossing into cartoonish gore.</p><p>Yet despite having the green light to implement likenesses from the blockbuster 1995 motion picture, the paperwork highlights one glaring exception. The notes contain an explicit mandate stating that nearly every movie cast member was clear for inclusion—except for actor Joe Don Baker. Jack Wade's likeness was firmly off the table, ensuring the character's real-world counterpart stayed far away from the farmhouse code base.</p><p>Discoveries like this are gold dust for fans who love exploring how historic games were actually constructed before standard industry pipelines existed. Long before decompilations and emulator enhancements allowed us to dissect every polygon on modern PCs, the magic started on loose sheets of paper rescued from the trash.</p><p>For the complete story on this rare development file, read the original reporting at <a href=\"https://www.timeextension.com/news/2026/12/pay-attention-007-vghf-receives-rare-unseen-design-notes-from-n64-classic-goldeneye-007\" target=\"_blank\" rel=\"noopener\">Time Extension</a>.</p>"
+ },
+ {
   "id": "retro-rail-japan-is-a-deceptively-ruthless-lo-fi-train-sim",
   "title": "Retro Rail: Japan! Is a Deceptively Ruthless Lo-Fi Train Sim",
   "badge": "Indie",
